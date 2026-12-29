@@ -8,6 +8,7 @@
     music: "M9 18V5.25L20.25 3v12.75M9 18a3 2.25 0 1 1-6 0 3 2.25 0 0 1 6 0Zm11.25-2.25a3 2.25 0 1 1-6 0 3 2.25 0 0 1 6 0ZM9 9l11.25-2.25",
     book: "M12 6.75C10 5.25 7 4.5 3 4.5v13.5c4 0 7 .75 9 2.25 2-1.5 5-2.25 9-2.25V4.5c-4 0-7 .75-9 2.25Zm0 0v13.5",
     user: "M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.5 20.1a7.5 7.5 0 0 1 15 0A17.9 17.9 0 0 1 12 21.75c-2.7 0-5.2-.6-7.5-1.65Z",
+    game: "M7.5 6.75h9a5.25 5.25 0 0 1 5.2 4.5l.75 4.9a2.6 2.6 0 0 1-4.6 2L15.75 15.75h-7.5l-2.1 2.4a2.6 2.6 0 0 1-4.6-2l.75-4.9a5.25 5.25 0 0 1 5.2-4.5ZM8.25 9.75v3m-1.5-1.5h3m5.25 0h.01m2.24-1.5h.01",
     play: "M6.75 5.25v13.5L18.75 12 6.75 5.25Z", pause: "M8.25 5.25v13.5m7.5-13.5v13.5", check: "m4.5 12.75 6 6 9-13.5", dots: "M6 12h.01M12 12h.01M18 12h.01"
   };
   function icon(name) { return '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="' + ICON[name] + '"/></svg>'; }
@@ -17,6 +18,7 @@
   function join(parts) { return parts.filter(Boolean).join(", "); }
   /* firefox.exe is firefox, emacs-30.2 is emacs */
   function program(exe) { return text(exe).replace(/^.*[\\/]/, "").replace(/\.exe$/i, "").replace(/-[\d.]+$/, ""); }
+  function named(units) { return Array.isArray(units) ? join(units.map(function (u) { return text(u && u.name); })) : ""; }
   function shorten(path) { var p = path.split("/"); return p.length > 3 ? "…/" + p.slice(-2).join("/") : path; }
   var KIND = {
     "afk-status": function (p) { var on = p.status === "Active"; return { name: "AFK", icon: "user", what: on ? "Active" : "Inactive", on: on, bare: true }; },
@@ -40,6 +42,24 @@
       var out = { name: "Spotify", icon: "music", what: text(p.title), from: text(p.artist), more: text(p.album), on: !!p.playing, words: ["Playing", "Paused"] };
       if (/^https:\/\/i\.scdn\.co\//.test(text(p.cover_uri))) { out.picture = p.cover_uri; out.cover = true; }
       out.title = join([out.what, out.from, out.more]);
+      return out;
+    },
+    /* kw-ggx's schema/ggx.dfl: one of closed, home, story, upgrade, battle, maze and recruit, with what belongs to it. */
+    "ggx-status": function (p) {
+      var a = p.activity && typeof p.activity === "object" ? p.activity : {}, kind = Object.keys(a)[0], x = a[kind] || {}, out = { name: "Girls Garden", icon: "game", on: true };
+      if (!kind || kind === "closed") return out;
+      if (kind === "home") out.what = "In the menus";
+      else if (kind === "story") { out.what = text(x.title) || "A story"; out.from = text(x.chapter); }
+      else if (kind === "upgrade") { out.what = text(x.unit && x.unit.name) || "A unit"; out.from = "Upgrade"; }
+      else if (kind === "maze") { out.what = "Maze Dive"; out.tag = out.more = "Area " + text(x.area); }
+      else if (kind === "recruit") { out.what = named(x.units) || "Recruitment"; out.from = text(x.banner); if (x.units && x.units.length > 1) out.tag = x.units.length + "×"; }
+      else if (kind === "battle") {
+        var teams = Array.isArray(x.teams) ? x.teams.map(function (t) { return named(t && t.units); }).filter(Boolean) : [];
+        out.what = text(x.stage) || text(x.mode) || "A battle"; out.from = join([out.what === x.mode ? "" : text(x.mode), text(x.place)]);
+        out.tag = x.won === true ? "Won" : x.won === false ? "Lost" : ""; out.more = join([out.tag, teams[0]]);
+        out.title = join([out.what, out.from, out.tag].concat(teams.map(function (t, i) { return teams.length > 1 ? "team " + (i + 1) + ": " + t : t; })));
+      } else out.what = kind;
+      if (!out.title) out.title = join([out.what, out.from, out.tag]);
       return out;
     },
     "kavita-status": function (p) {
@@ -116,7 +136,7 @@
   var sort = "end", order = "desc", next = "", run = 0, busy = false, sources = [];
 
   function row(e) {
-    var d = known(describe(e)), user = e.user.split("@")[0], from = dayOf(e.start), to = dayOf(e.end), took = e.end - e.start;
+    var d = known(describe(e)), user = person(e.user), from = dayOf(e.start), to = dayOf(e.end), took = e.end - e.start;
     function day(us) { var s = stamp(us); return '<span class="kwe-time__year">' + s.slice(0, 5) + "</span>" + s.slice(5); }
     return '<tr role="row" class="kwe-row"><th role="rowheader" scope="row" class="kwe-table__who" title="' + esc(user + "@" + e.host) + '"><span class="kwe-user">' + esc(user) + "@</span>" + esc(e.host) + "</th>" +
       '<td role="cell" class="kw-table__time kwe-table__from kw-table__muted" title="' + stamp(e.start, true) + '">' + day(e.start) + "</td>" +

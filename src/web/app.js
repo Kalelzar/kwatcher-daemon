@@ -30,6 +30,13 @@ var session = {
   clear: function () { ["token", "refresh", "until", "session"].forEach(function (k) { sessionStorage.removeItem("kwd:" + k); }); },
   keep: function (t) { session.set("token", t.access_token); if (t.refresh_token) session.set("refresh", t.refresh_token); session.set("until", String(Date.now() + (t.expires_in || 0) * 1000)); }
 };
+/* Whose event it is, by name. Clients that know the account send its id, and only one's own can be put into words here. */
+function person(id) {
+  var me = {};
+  try { me = JSON.parse(decodeURIComponent(escape(atob(session.get("token").split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))))); } catch (e) { /* no token, or not one of these */ }
+  if (me.sub && id === me.sub && me.preferred_username) return me.preferred_username;
+  return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) ? id.slice(0, 8) : id.split("@")[0];
+}
 function signIn() { session.clear(); session.set("back", location.pathname + location.hash); location.replace("/login/start"); return new Promise(function () {}); }
 
 /* Asks for that id. Nothing waits for it: what is asked meanwhile stays in the first trace, and telemetry knows that the two
