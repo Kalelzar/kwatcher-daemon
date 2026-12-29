@@ -1,5 +1,8 @@
 name: Build and Test
 on:
+  # master takes only pull requests whose builds have passed.
+  pull_request:
+    types: [opened, synchronize, reopened]
   push:
     branches:
       - 'master'
