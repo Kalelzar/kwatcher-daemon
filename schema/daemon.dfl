@@ -1,0 +1,47 @@
+(module kwatcher:daemon)
+
+(defstruct event-info
+  "One event: a stretch of time in which a client reported the same."
+  (id string "Its id, a UUID.")
+  (event string "The kind of event, such as \"window-status\".")
+  (user string "Whose event it is: the id the client gave.")
+  (client string "The client that reported it.")
+  (version string "That client's version.")
+  (host string "The machine the client runs on.")
+  (start i64 "When it began, in microseconds since 1970.")
+  (end i64 "When it was last reported, likewise.")
+  (properties string "What the client reported, as JSON. Each kind of event has its own."))
+
+(defstruct events-info
+  "A part of the list of events."
+  (events (list event-info) "The events, in the order asked for.")
+  (next string "Where the next part begins, for `after`. Empty at the end."))
+
+(defstruct recent-info
+  "What every client reported last, if that wasn't long ago."
+  (now i64 "The server's time, in microseconds since 1970.")
+  (events (list event-info) "One for each client and user."))
+
+(defstruct source-info
+  "A kind of event and who has reported it."
+  (event string "The kind of event.")
+  (client string "The client.")
+  (host string "The machine."))
+
+(defstruct sources-info
+  "Which events there are, for the filters of a list."
+  (sources (list source-info) "Every combination there is, sorted."))
+
+(defschema events events-info "daemon.events"
+  "A part of the list of events."
+  (1 "GET /api/events" events next))
+
+(defschema recent recent-info "daemon.recent"
+  "What is going on."
+  (1 "GET /api/events/recent" now events))
+
+(defschema sources sources-info "daemon.sources"
+  "Which events there are."
+  (1 "GET /api/events/sources" sources))
+
+(export events recent sources event-info source-info)

@@ -1,0 +1,23 @@
+;;; kwatcher-daemon's schemas as a DFL package (zettel docs/package.md): `dfl lock`
+;;; writes pkgdfl.lock, `zig build ztl-lock` zettel.lock. Zettel is lazy, so that a
+;;; Zettel bump leaves pkgdfl.lock as it is. build.zig runs this package's project
+;;; compiler to generate the schema module, with kw-core's schemas as a foreign
+;;; import; kw-core's README.md says how to get dfl.
+
+(module kwatcher-daemon:package)
+(require pkgdfl)
+
+(defpackage kwatcher-daemon "kwatcher-daemon"
+  "What kwatcher-daemon answers, versioned on the wire with Zettel."
+  (version "2.0.0")
+  (contents (schema-library)))
+
+(defdependency zettel local "vendor/kwatcher/packages/zettel" :lazy)
+
+(defartifact schema "schema" "The schemas.")
+
+(defstep schema-library ()
+  "Compile the schemas with Zettel's runtime."
+  (pkgdfl:compile (schema) zettel))
+
+(export kwatcher-daemon schema-library)

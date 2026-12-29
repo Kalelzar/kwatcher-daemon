@@ -1,0 +1,2 @@
+-- Drops nothing: this migration may have taken over tables that were there before it,
+-- with everything that clients have reported.

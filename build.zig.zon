@@ -1,43 +1,77 @@
 .{
-    // This is the default name used by packages depending on this one. For
-    // example, when a user runs `zig fetch --save <url>`, this field is used
-    // as the key in the `dependencies` table. Although the user can choose a
-    // different name, most users will stick with this provided value.
-    //
-    // It is redundant to include "zig" in this name because it is already
-    // within the Zig package namespace.
     .name = .kwatcher_daemon,
-
-    // This is a [Semantic Version](https://semver.org/).
-    // In a future version of Zig it will be used for package deduplication.
-    .version = "0.1.1",
-
-    // This field is optional.
-    // This is currently advisory only; Zig does not yet do anything
-    // with this value.
-    .minimum_zig_version = "0.15.2",
-    .fingerprint = 0x2527480e777bcb59,
-
-    // This field is optional.
-    // Each dependency must either provide a `url` and `hash`, or a `path`.
-    // `zig build --fetch` can be used to fetch all dependencies of a package, recursively.
-    // Once all dependencies are fetched, `zig build` no longer requires
-    // internet connectivity.
+    .version = "2.0.0",
+    .minimum_zig_version = "0.17.0",
+    .fingerprint = 0x2527480eaac1ed3b,
     .dependencies = .{
-        .pg = .{
-            .url = "git+https://github.com/karlseguin/pg.zig#f930e90b735ebadf28244c7a31e9c442b264b544",
-            .hash = "pg-0.0.0-Wp_7gfoJBgDfkQBaWRTwjYcTdNyS8UHRDmMTs4NuSmxY",
+        .kw_core = .{
+            .path = "vendor/kwatcher/packages/core",
         },
-        .kwatcher_event = .{
-            .path = "vendor/kwatcher-event",
+        .kwatcher = .{
+            .path = "vendor/kwatcher/packages/runtime",
+        },
+        .kw_amqp = .{
+            .path = "vendor/kwatcher/packages/amqp",
+        },
+        .kw_cron = .{
+            .path = "vendor/kwatcher/packages/cron",
+        },
+        .kw_protocol = .{
+            .path = "vendor/kwatcher/packages/protocol",
+        },
+        .kw_http = .{
+            .path = "vendor/kwatcher/packages/http",
+        },
+        .kw_http_client = .{
+            .path = "vendor/kwatcher/packages/http-client",
+        },
+        .kw_signal = .{
+            .path = "vendor/kwatcher/packages/signal",
+        },
+        .kw_postgres = .{
+            .path = "vendor/kwatcher/packages/postgres",
+        },
+        .kw_docgen = .{
+            .path = "vendor/kwatcher/packages/docgen",
+        },
+        .kw_docgen_amqp = .{
+            .path = "vendor/kwatcher/packages/docgen-amqp",
+        },
+        .kw_docgen_cron = .{
+            .path = "vendor/kwatcher/packages/docgen-cron",
+        },
+        .kw_docgen_http = .{
+            .path = "vendor/kwatcher/packages/docgen-http",
+        },
+        .kw_docgen_signal = .{
+            .path = "vendor/kwatcher/packages/docgen-signal",
+        },
+        .kw_docgen_postgres = .{
+            .path = "vendor/kwatcher/packages/docgen-postgres",
+        },
+        // For its command, which commits migrations.
+        .kw_docgen_sqlite = .{
+            .path = "vendor/kwatcher/packages/docgen-sqlite",
+        },
+        .kw_docgen_http_client = .{
+            .path = "vendor/kwatcher/packages/docgen-http-client",
+        },
+        .kw_auth_oidc = .{
+            .path = "vendor/kwatcher/packages/auth-oidc",
+        },
+        .kw_http_template = .{
+            .path = "vendor/kwatcher/packages/kw-http-template",
         },
     },
     .paths = .{
+        "LICENSE",
         "build.zig",
         "build.zig.zon",
         "src",
-        // For example...
-        //"LICENSE",
-        //"README.md",
+        "migrations",
+        "schema",
+        "package.dfl",
+        "pkgdfl.lock",
+        "zettel.lock",
     },
 }

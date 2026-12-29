@@ -1,5 +1,12 @@
 *.json
-*.dll
 zig-out/
+zig-pkg/
 .zig-cache/
-*.~undo-tree~
+.dfl-cache/
+__pycache__/
+/.recording/
+/.kwev/
+*.kwev
+result
+result-*
+/.worktrees/

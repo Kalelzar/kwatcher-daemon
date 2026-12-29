@@ -1,35 +1,61 @@
 name: Build and Test
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
+  push:
+    branches:
+      - 'master'
+env:
+  # The same source as infra's flake input, so that the store paths are the
+  # ones a deploy asks for. A build of the checkout (.#) has others.
+  FLAKE: git+ssh://git@git.kalelzar.xyz/${{forge.repository}}.git?exportIgnore=1&ref=${{forge.ref}}&rev=${{forge.sha}}
+  # The flake inputs are ssh:// URLs, with and without a user.
+  GIT_CONFIG_COUNT: 2
+  GIT_CONFIG_KEY_0: url.https://oauth2:${{secrets.FETCH_TOKEN}}@git.kalelzar.xyz/.insteadOf
+  GIT_CONFIG_VALUE_0: ssh://git@git.kalelzar.xyz/
+  GIT_CONFIG_KEY_1: url.https://oauth2:${{secrets.FETCH_TOKEN}}@git.kalelzar.xyz/.insteadOf
+  GIT_CONFIG_VALUE_1: ssh://git.kalelzar.xyz/
 jobs:
-  build:
-    runs-on: docker
+  # Runs on the host, with its nix-daemon (infra common/forgejo-runner.nix).
+  # No actions/checkout or other JavaScript actions: Node can't start in the
+  # runner's sandbox, and Nix fetches the sources itself.
+  # Any machine can take any platform, and tests that passed on one are skipped
+  # on the others (kwatcher's nix/README.md).
+  test:
+    runs-on: nix
     strategy:
       fail-fast: false
       matrix:
-        targets:
-          - aarch64-linux-gnu
-          - x86_64-linux-gnu
-          - x86_64-windows
-    container:
-      image: git.kalelzar.xyz/kalelzar/kwatcher-build:0.3-alpine-25.5
-      credentials:
-        username: ${{secrets.USER}}
-        password: ${{secrets.TOKEN}}
+        platform:
+          - aarch64
+          - x86_64
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-          token: ${{secrets.FETCH_TOKEN}}
-      - name: Get Zig
-        uses: https://github.com/mlugg/setup-zig@v2
-        with:
-          cache-key: ${{ matrix.targets }}
-      - name: Check
-        run: zig build check --summary all -Dtarget=${{matrix.targets}} -freference-trace=25
       - name: Test
-        run: zig build test --summary all
+        run: |
+          system="$(nix eval --raw --impure --expr builtins.currentSystem)"
+          nix-fast-build --no-nom --skip-cached --eval-workers 1 --flake "$FLAKE#legacyPackages.$system.ci.${{matrix.platform}}"
 
+  # What the docs generator writes is the same for every target, so it is made
+  # once and the builds below take it.
+  docs:
+    runs-on: nix
+    steps:
+      - name: Docs
+        run: |
+          system="$(nix eval --raw --impure --expr builtins.currentSystem)"
+          nix build -L --no-link --print-out-paths "$FLAKE#packages.$system.docs"
 
+  # A job per target, for as many machines as are free.
+  build:
+    needs: [docs, test]
+    runs-on: nix
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - aarch64
+          - x86_64
+    steps:
+      - name: Build
+        # What infra installs.
+        run: |
+          system="$(nix eval --raw --impure --expr builtins.currentSystem)"
+          nix build -L --no-link --print-out-paths "$FLAKE#packages.$system.cross-${{matrix.platform}}"
