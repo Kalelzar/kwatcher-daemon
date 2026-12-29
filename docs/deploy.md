@@ -4,29 +4,23 @@ It runs where the broker and the database are, on pi-pursuit, in place of the ol
 
 ## 1. The database
 
-The old login can stay. The program needs to own the tables, as it migrates them; its first migration takes them as they
-are. A login of its own:
+Nothing to do on pi-pursuit. The login of version 1, `kwatcher-daemon`, owns both tables and may create others, and the
+first migration takes the tables as they are. Elsewhere:
 
 ```sql
 CREATE ROLE "kwatcher-daemon" LOGIN PASSWORD '…';
-GRANT CONNECT, CREATE ON DATABASE kwatcher TO "kwatcher-daemon";
-GRANT USAGE, CREATE ON SCHEMA public TO "kwatcher-daemon";
-ALTER TABLE kevent OWNER TO "kwatcher-daemon";
-ALTER TABLE kclient OWNER TO "kwatcher-daemon";
+CREATE DATABASE kwatcher OWNER "kwatcher-daemon";
 ```
-
-The old programs can't write after that unless their login is a member of the role (`GRANT "kwatcher-daemon" TO old`),
-which is also the way back.
 
 ## 2. kw-secret
 
 The secret `kwatcher-daemon/postgres` is `postgresql://kwatcher-daemon:PASSWORD@127.0.0.1:5432/kwatcher`, with the password
-percent-encoded. The program registers its key at the first start; allow that key to have the secret. Until it does, the
+percent-encoded. Version 1 has that password in `~/.config/kwatcher/daemon.json`. The program registers its key at the first start; allow that key to have the secret. Until it does, the
 program asks every 5 seconds and `/health` is 503.
 
 ## 3. The broker
 
-It reads the queue `heartbeat`, which is there already.
+It reads the queue `heartbeat`, which is there already and keeps what comes in during the change-over.
 
 ```sh
 sudo rabbitmqctl add_user kwatcher-daemon
@@ -38,18 +32,34 @@ sudo rabbitmqctl set_topic_permissions kwatcher-daemon amq.topic '^(client\..*|s
 ## 4. Keycloak, realm `local`
 
 A client `kwatcher-daemon` for people: only Standard flow, no client authentication, PKCE `S256`, the redirect URI
-`https://HOST/login/callback`, and an audience mapper with `kwatcher-daemon` for the access token. With `app.telemetry`
+`https://events.kalelzar.xyz/login/callback`, and an audience mapper with `kwatcher-daemon` for the access token. With `app.telemetry`
 another one for `kw-kwev-telemetry`.
+
+In infra: `./secrets/encrypt pi-pursuit <file> kwatcher-daemon-amqp.age`, with the broker's login and nothing else.
+
+```json
+{"driver":{"amqp":{"credentials":{"username":"kwatcher-daemon","password":"…"}}}}
+```
+
+An A record `events.kalelzar.xyz`, like that of the other private hosts.
 
 ## 5. The change-over
 
-1. Stop kwatcher-daemon and kwatcher-server. Heartbeats wait in the queue, which is durable. Never run both daemons: two
-   that merge could begin an event twice.
-2. `pg_dump -Fc kwatcher > kwatcher-before-v2.dump`
-3. Start this one. The log says `Applying migration '0001.init'` and `Connected as 'daemon'`, `/health` is 200, and the
-   queue empties.
+The units of version 1 are plain files with the same name as the new one, so they have to go before the switch. Never run
+both daemons: two that merge could begin an event twice.
 
-Back: stop it, start the old ones. It adds the table `_db_migrations` and changes nothing else.
+```sh
+sudo systemctl disable --now kwatcher-daemon kwatcher-server
+sudo mkdir -p /root/kwatcher-v1 && sudo mv /etc/systemd/system/kwatcher-{daemon,server}.service /root/kwatcher-v1/
+sudo systemctl daemon-reload
+sudo -u postgres pg_dump -Fc kwatcher | sudo tee /root/kwatcher-v1/before-v2.dump > /dev/null
+```
+
+Then switch pi-pursuit. The log says `Applying migration '0001.init'` and `Connected as 'daemon'`, `/health` on
+127.0.0.1:2022 is 200, and the queue `heartbeat` empties.
+
+Back: stop it, put the two files back, `daemon-reload`, start them. Version 2 adds the table `_db_migrations` and changes
+nothing else about the database. kwatcher-kavita and kwatcher-pushway are senders and stay as they are.
 
 The indexes of `kevent` have grown to several times their size. `REINDEX TABLE CONCURRENTLY kevent` makes them small again
 while everything runs.
