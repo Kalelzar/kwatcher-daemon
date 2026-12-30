@@ -19,6 +19,7 @@ pub fn @"consume:heartbeat amq.direct/heartbeat/heartbeat"(
     beat: core.schema.Heartbeat.V1(std.json.Value),
     scoped: core.mem.ScopedAllocator,
     state: *app.State,
+    conf: *app.AppConfig,
     io: std.Io,
     inj: *core.deps.DepCtx,
 ) !void {
@@ -34,8 +35,8 @@ pub fn @"consume:heartbeat amq.direct/heartbeat/heartbeat"(
     const db = try store.Live(drivers.Scheduler(.postgres)).init(inj);
     while (true) {
         if (db.sched.connection().connected()) {
-            if (db.call(.merge, .{b})) |merged| {
-                if (merged == .taken) log.warn("{s} of {s}: another one ends at {d}; this one is dropped", .{ b.event, b.user, b.at });
+            if (db.call(.merge, .{ b, @as(i64, conf.max_gap_seconds) * std.time.us_per_s })) |merged| {
+                if (merged == .taken) log.warn("{s} of {s}: something else is stored for {d}; this one is dropped", .{ b.event, b.user, b.at });
                 return;
             } else |e| log.warn("a heartbeat isn't stored yet: {t}", .{e});
         }

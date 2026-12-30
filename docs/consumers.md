@@ -26,5 +26,9 @@ It never migrates such a table, but checks at the connect that the columns are t
 here breaks nobody. One that goes, or changes its type, breaks whoever declares it: look for `.kevent` and `.kclient` in
 the other repos before.
 
-The last event of a client still changes: its `end_time` moves with every heartbeat. An event is finished when there is a
-later one with the same `event_type`, `user_id` and `kclient`.
+The last event of a client still changes: its `end_time` moves with every heartbeat. An event is over when there is a later
+one with the same `event_type`, `user_id` and `kclient`, or when it ended more than five minutes ago.
+
+Heartbeats can come late, after a lost connection or a sleep. They change older events, too: one gets longer, is split in
+two, or becomes one with the next. The later part keeps the `id`; the other row is new, or gone. The events of one client
+and kind never overlap, but between two there can be a time of which nothing is known.

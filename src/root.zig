@@ -17,6 +17,10 @@ pub const AppConfig = struct {
     auth_client_id: ?[]const u8 = null,
     /// scheme://host of kw-kwev-telemetry. The page asks it for a session id.
     telemetry: ?[]const u8 = null,
+    /// After a longer silence the same begins a new event. Not more than the
+    /// 300 seconds after which kwatcher-afk reports a sleep: it would come too
+    /// late for the event that has already gone on through it.
+    max_gap_seconds: u32 = 300,
 };
 
 /// Shared by everything that waits for the database.

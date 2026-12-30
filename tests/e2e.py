@@ -236,6 +236,13 @@ def beat(at, properties, event="test-status", client="e2e", version="1", host="b
     sender.basic_publish("amq.direct", "heartbeat", body, pika.BasicProperties(content_type="application/json", delivery_mode=2), mandatory=True)
 
 
+def bound():
+    """The queue is there a moment before it gets anything."""
+    with contextlib.suppress(pika.exceptions.UnroutableError):
+        beat(NOW - 60_000_000, {"a": 1})
+        return True
+
+
 def waiting():
     return rabbit.connect().channel().queue_declare("heartbeat", passive=True).method.message_count
 
@@ -248,8 +255,8 @@ def rows(client="e2e"):
 before = psql("SELECT count(*) FROM kevent") if arg.database else "0"
 start()
 broker.wait_for("the queue", lambda: broker.passive(rabbit, "heartbeat"))
+broker.wait_for("its binding", bound)
 check("without a secret store it runs, and says that it isn't well", broker.wait_for("health", health) == 503 and process.poll() is None, tail())
-beat(NOW - 60_000_000, {"a": 1})
 beat(NOW - 55_000_000, {"a": 1})
 beat(NOW - 50_000_000, {"a": 2})
 time.sleep(2)
@@ -326,6 +333,14 @@ beat(int(time.time() * 1e6), {"on": True}, client="e2e-now")
 broker.wait_for("the recent one", lambda: rows("e2e-now") != [""])
 check("recent", {e["client"] for e in api("/recent")["events"]} == {"e2e", "e2e-now"}, api("/recent"))
 check("sources", {"event": "test-status", "client": "e2e", "host": "box"} in api("/sources")["sources"], api("/sources"))
+# A sleep of two hours as kwatcher-afk reports it: first that somebody is back, then what was in between.
+for ago, status in ((7300, "Active"), (7200, "Active"), (60, "Active"), (7195, "Inactive"), (65, "Inactive"), (55, "Active")):
+    beat(NOW - ago * 1_000_000, {"schema_name": "afk", "schema_version": 1, "status": status}, event="afk-status", client="e2e-afk")
+broker.wait_for("the last of them", lambda: rows("e2e-afk")[-1].endswith(" 5"))
+check("nobody was there while it slept", [(r.split('"status": "')[1].split('"')[0], r.split()[-1]) for r in rows("e2e-afk")] == [("Active", "100"), ("Inactive", "7130"), ("Active", "5")], rows("e2e-afk"))
+beat(NOW - 3600_000_000, {"b": 1}, client="e2e-gap")
+beat(NOW - 3200_000_000, {"b": 1}, client="e2e-gap")
+broker.wait_for("both", lambda: len(rows("e2e-gap")) == 2)
 for path, schema in (("", b"daemon.events"), ("/recent", b"daemon.recent"), ("/sources", b"daemon.sources")):
     for accept in ({}, {"Accept": "*/*"}):
         status, body, h = ask("/api/events" + path, Authorization="Bearer " + token(), **accept)

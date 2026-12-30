@@ -54,31 +54,38 @@ pub const Beat = struct {
 };
 
 pub const Merged = enum {
-    /// The latest event goes on.
+    /// An event reaches to it now, or two are one because of it.
     extended,
     /// A new one began.
     began,
-    /// There is a later one already. Nothing changed.
-    late,
-    /// The user has another event of this kind that ends in the same
-    /// microsecond. Nothing changed.
+    /// An event covers it already and says the same.
+    known,
+    /// It contradicts an event that covers it, which gave way.
+    split,
+    /// Something else is stored for this very microsecond. Nothing changed.
     taken,
     /// The database can't store it, and never will.
     refused,
 };
 
-/// Extends the latest event of this kind, user and client if it says the same,
-/// however long ago that was, or begins a new one.
+/// Finds the heartbeat's place among the events of this kind, user and client,
+/// which don't overlap. Usually that is the end of the latest one. But those
+/// that a client couldn't send come later, after newer ones, and kwatcher-afk
+/// reports after a sleep that nobody was there.
+///
+/// It extends an event that says the same and is at most `max_gap`
+/// microseconds away. Of a longer silence nobody knows what happened in it,
+/// except between two heartbeats `lasts` is true for.
 ///
 /// Reads, then writes: two at once for one client could begin an event twice.
 /// The messages are taken one by one (main.zig).
-pub fn merge(ctx: struct { Beat }, db: *Db, arena: Arena, io: std.Io) !Merged {
+pub fn merge(ctx: struct { Beat, i64 }, db: *Db, arena: Arena, io: std.Io) !Merged {
     try db.begin();
-    const merged = mergeIn(ctx[0], db, arena.value, io) catch |e| {
+    const merged = mergeIn(ctx[0], ctx[1], db, arena.value, io) catch |e| {
         const refused = e == error.PG and isRefusal(db);
         if (refused and !builtin.is_test) std.log.scoped(.daemon).err("a heartbeat of {s} on {s} can't be stored: {s}", .{ ctx[0].client, ctx[0].host, db.lastError() });
         db.rollback();
-        return if (refused) .refused else e;
+        return if (refused) .refused else if (e == error.Overlap) .taken else e;
     };
     try db.commit();
     return merged;
@@ -91,37 +98,100 @@ fn isRefusal(db: *Db) bool {
     return std.mem.startsWith(u8, err.code, "22") or std.mem.startsWith(u8, err.code, "23");
 }
 
-fn mergeIn(b: Beat, db: *Db, a: std.mem.Allocator, io: std.Io) !Merged {
+/// While the machine sleeps nobody is there. kwatcher-afk says so for the
+/// beginning and the end of the sleep only.
+fn lasts(b: Beat, a: std.mem.Allocator) bool {
+    if (!std.mem.eql(u8, b.event, "afk-status")) return false;
+    const p = std.json.parseFromSliceLeaky(struct { status: []const u8 }, a, b.properties, .{ .ignore_unknown_fields = true }) catch return false;
+    return std.mem.eql(u8, p.status, "Inactive");
+}
+
+/// Two or three heartbeats: clients report every 5 seconds.
+const some_beats = 15 * std.time.us_per_s;
+
+const Near = struct { id: orm.Uuid, start: orm.Timestamp, end: orm.Timestamp, properties: orm.Json, same: bool };
+
+/// The last event that ends before `b`, or the first that doesn't.
+fn near(comptime where: enum { before, after }, b: Beat, client: orm.Uuid, db: *Db, a: std.mem.Allocator) !?Near {
+    var rows = Query.raw(Near, "SELECT id, start_time, end_time, properties, properties = ? AS same FROM kevent" ++
+        " WHERE event_type = ? AND user_id = ? AND kclient = ? AND end_time " ++
+        (if (where == .before) "< ? ORDER BY end_time DESC" else ">= ? ORDER BY end_time") ++ " LIMIT 1", .{
+        orm.Json{ .text = b.properties }, b.event, b.user, client, orm.Timestamp{ .us = b.at },
+    });
+    defer rows.deinit(a);
+    return rows.next(db, a);
+}
+
+fn mergeIn(b: Beat, max_gap: i64, db: *Db, a: std.mem.Allocator, io: std.Io) !Merged {
     const client = try clientId(b, db, a, io);
-    const at: orm.Timestamp = .{ .us = b.at };
-    const properties: orm.Json = .{ .text = b.properties };
-    const Latest = struct { id: orm.Uuid, later: bool, same: bool };
-    var latest = Query.raw(Latest,
-        \\SELECT id, end_time > ? AS later, properties = ? AS same
-        \\  FROM kevent WHERE event_type = ? AND user_id = ? AND kclient = ?
-        \\  ORDER BY end_time DESC LIMIT 1
-    , .{ at, properties, b.event, b.user, client });
-    const found = found: {
-        defer latest.deinit(a);
-        break :found try latest.next(db, a);
-    };
-    if (found) |l| {
-        if (l.later) return .late;
-        if (l.same) {
-            try Query.update(Event).set(.{ .end_time = at }).where(.id, .equals, l.id).exec(db);
-            return .extended;
+    const before = try near(.before, b, client, db, a);
+    const after = try near(.after, b, client, db, a);
+    if (after) |e| if (e.start.us <= b.at) {
+        if (e.same) {
+            if (justSplit(before, e, b)) try setStart(e, b.at, db);
+            return .known;
         }
+        if (e.start.us == b.at or e.end.us == b.at) return .taken;
+        return giveWay(b, before, e, client, db, a, io);
+    };
+
+    const reach = if (lasts(b, a)) std.math.maxInt(i64) else max_gap;
+    const from = if (before) |e| e.same and b.at -| e.end.us <= reach else false;
+    const to = if (after) |e| e.same and e.start.us -| b.at <= reach else false;
+    // The later one keeps its id: it may still go on.
+    if (from and to) {
+        try Query.delete(Event).where(.id, .equals, before.?.id).exec(db);
+        try setStart(after.?, before.?.start.us, db);
+    } else if (from) {
+        try setEnd(before.?, b.at, db);
+    } else if (to) {
+        try setStart(after.?, b.at, db);
+    } else return if (try insert(b, client, b.at, b.at, .{ .text = b.properties }, db, a, io)) .began else .taken;
+    return .extended;
+}
+
+/// Whether `e` begins where a split put it, a few seconds before `b`. Then no
+/// heartbeat is known to have said so in between.
+fn justSplit(before: ?Near, e: Near, b: Beat) bool {
+    return if (before) |p| e.start.us - p.end.us == 1 and b.at - e.start.us <= some_beats else false;
+}
+
+/// `e` covers the heartbeat `b`, which says something else, so it was
+/// interrupted. When its own last heartbeat before that was isn't known.
+fn giveWay(b: Beat, before: ?Near, e: Near, client: orm.Uuid, db: *Db, a: std.mem.Allocator, io: std.Io) !Merged {
+    try setStart(e, b.at + 1, db);
+    // An interruption that is being reported heartbeat after heartbeat: the
+    // few seconds since the one before belong to it.
+    const goes_on = justSplit(before, e, b);
+    if (goes_on and before.?.same) {
+        try setEnd(before.?, b.at, db);
+        return .split;
     }
-    const new = try Query.insertInto(Event).orIgnore().values(.{
+    if (!goes_on and !try insert(b, client, e.start.us, b.at - 1, e.properties, db, a, io)) return error.Overlap;
+    if (!try insert(b, client, b.at, b.at, .{ .text = b.properties }, db, a, io)) return error.Overlap;
+    return .split;
+}
+
+fn setStart(e: Near, at: i64, db: *Db) !void {
+    try Query.update(Event).set(.{ .start_time = orm.Timestamp{ .us = at } }).where(.id, .equals, e.id).exec(db);
+}
+
+fn setEnd(e: Near, at: i64, db: *Db) !void {
+    try Query.update(Event).set(.{ .end_time = orm.Timestamp{ .us = at } }).where(.id, .equals, e.id).exec(db);
+}
+
+/// False if the user has another event of this kind that ends in the same
+/// microsecond, from another client.
+fn insert(b: Beat, client: orm.Uuid, start: i64, end: i64, properties: orm.Json, db: *Db, a: std.mem.Allocator, io: std.Io) !bool {
+    return try Query.insertInto(Event).orIgnore().values(.{
         .id = orm.Uuid.v7(io),
         .kclient = client,
         .user_id = b.user,
         .event_type = b.event,
-        .start_time = at,
-        .end_time = at,
+        .start_time = orm.Timestamp{ .us = start },
+        .end_time = orm.Timestamp{ .us = end },
         .properties = properties,
-    }).returning(.id).fetch(db, a);
-    return if (new == null) .taken else .began;
+    }).returning(.id).fetch(db, a) != null;
 }
 
 fn clientId(b: Beat, db: *Db, a: std.mem.Allocator, io: std.Io) !orm.Uuid {

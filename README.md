@@ -2,8 +2,9 @@
 
 Stores what kwatcher's clients report, and shows it. Clients send a heartbeat every few seconds that says what is going
 on: which window is open, what plays, whether anybody is there. Heartbeats that say the same become one event with a
-beginning and an end. An event goes on for as long as the next heartbeat of that client says the same, however long ago
-the last one was.
+beginning and an end. After five minutes without one (`app.max_gap_seconds`) the same begins a new event; only that nobody
+was there (`afk-status`, `Inactive`) goes on, because kwatcher-afk reports a sleep by its beginning and its end. Heartbeats
+that come late find their place among the events there are.
 
 Version 2 is one program: it also is what kwatcher-server was. It builds on kwatcher v2.
 
